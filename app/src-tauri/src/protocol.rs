@@ -1,8 +1,76 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Soundcore Liberty 4 NC (A3947) vendor RFCOMM Service UUID
-pub const A3947_RFCOMM_UUID_STR: &str = "0CF12D31-FAC3-4553-BD80-D6832E7B3947";
+/// The earbuds this app can control. To add one, start here and follow CONTRIBUTING.md.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Model {
+    /// A3947
+    #[default]
+    Liberty4Nc,
+    /// D1202C
+    R60iNc,
+    /// A3028
+    LifeQ30,
+}
+
+impl Model {
+    pub fn from_device_name(name: &str) -> Option<Self> {
+        let name = name.to_lowercase();
+        let has = |part: &str| name.contains(part);
+        if has("liberty 4 nc") || has("a3947") {
+            Some(Self::Liberty4Nc)
+        } else if has("r60i nc") || has("d1202c") {
+            Some(Self::R60iNc)
+        } else if has("life q30") || has("a3028") {
+            Some(Self::LifeQ30)
+        } else {
+            None
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Liberty4Nc => "Liberty 4 NC",
+            Self::R60iNc => "R60i NC",
+            Self::LifeQ30 => "Life Q30",
+        }
+    }
+
+    /// The RFCOMM service that accepts commands.
+    pub const fn rfcomm_uuid(self) -> u128 {
+        match self {
+            Self::Liberty4Nc => 0x0CF12D31_FAC3_4553_BD80_D6832E7B3947,
+            Self::R60iNc => 0x0CF12D31_FAC3_4553_BD80_D6832E71202C,
+            // The standard serial port service.
+            Self::LifeQ30 => 0x00001101_0000_1000_8000_00805F9B34FB,
+        }
+    }
+
+    /// Battery levels run from 0 to this number.
+    pub fn battery_steps(self) -> u8 {
+        match self {
+            Self::Liberty4Nc | Self::LifeQ30 => 5,
+            Self::R60iNc => 10,
+        }
+    }
+
+    /// Headphones have one battery instead of left, right and case.
+    pub fn is_headphones(self) -> bool {
+        self == Self::LifeQ30
+    }
+
+    pub fn has_ldac(self) -> bool {
+        self != Self::LifeQ30
+    }
+
+    pub fn has_game_mode(self) -> bool {
+        self == Self::Liberty4Nc
+    }
+
+    pub fn has_touch_lock(self) -> bool {
+        self == Self::Liberty4Nc
+    }
+}
 
 /// Packet direction headers
 pub const HEADER_OUTBOUND: [u8; 5] = [0x08, 0xEE, 0x00, 0x00, 0x00];
@@ -18,7 +86,9 @@ pub const CMD_SET_SURROUND_SOUND: [u8; 2] = [0x02, 0x86];
 pub const CMD_SET_SOUND_LEAK_COMP: [u8; 2] = [0x10, 0x86];
 pub const CMD_SET_AUTO_PLAY_PAUSE: [u8; 2] = [0x01, 0x81];
 pub const CMD_SET_TOUCH_LOCK: [u8; 2] = [0x04, 0x86];
-pub const CMD_SET_EQ_A3947: [u8; 2] = [0x03, 0x87];
+pub const CMD_SET_EQ: [u8; 2] = [0x03, 0x87];
+/// For models without HearID curves in the same command.
+pub const CMD_SET_EQ_BASIC: [u8; 2] = [0x02, 0x81];
 pub const CMD_SET_BUTTON_ACTION: [u8; 2] = [0x04, 0x81];
 pub const CMD_RESET_BUTTONS: [u8; 2] = [0x04, 0x82];
 pub const CMD_SET_BUTTON_ENABLED: [u8; 2] = [0x04, 0x83];
@@ -33,6 +103,8 @@ pub enum ProtocolError {
     ChecksumMismatch { expected: u8, actual: u8 },
     #[error("unexpected command response: [{0:02X}, {1:02X}]")]
     UnexpectedCommand(u8, u8),
+    #[error("these earbuds answered in a format this app does not know yet, so nothing was changed")]
+    UnexpectedLayout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +180,26 @@ impl From<u8> for TransportationMode {
     }
 }
 
+/// The R60i NC has these instead of travel modes. Used with `NoiseCancelingMode::Transportation`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum SceneMode {
+    #[default]
+    Transport = 0,
+    Outdoor = 1,
+    Indoor = 2,
+}
+
+impl From<u8> for SceneMode {
+    fn from(v: u8) -> Self {
+        match v {
+            1 => Self::Outdoor,
+            2 => Self::Indoor,
+            _ => Self::Transport,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SoundModes {
     pub ambient_sound_mode: AmbientSoundMode,
@@ -120,6 +212,9 @@ pub struct SoundModes {
     pub wind_noise_reduction: bool,
     pub environment_detection: bool,
     pub transportation_mode: TransportationMode,
+    pub scene_mode: SceneMode,
+    /// R60i NC only: keeps adjusting the chosen strength to the noise around.
+    pub real_time_adaptive: bool,
 }
 
 impl Default for SoundModes {
@@ -133,6 +228,8 @@ impl Default for SoundModes {
             wind_noise_reduction: false,
             environment_detection: true,
             transportation_mode: TransportationMode::Plane,
+            scene_mode: SceneMode::default(),
+            real_time_adaptive: false,
         }
     }
 }
@@ -169,6 +266,8 @@ impl SoundModes {
             wind_noise_reduction: b[4] != 0,
             environment_detection: b[5] != 0,
             transportation_mode: TransportationMode::from(b[6]),
+            scene_mode: SceneMode::default(),
+            real_time_adaptive: false,
         })
     }
 }
@@ -202,13 +301,15 @@ impl Default for ButtonMappings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EarbudState {
+    pub model: Model,
     pub connected: bool,
     pub device_name: String,
     pub bt_address: String,
     pub firmware_left: String,
     pub firmware_right: String,
     pub serial_number: String,
-    /// 0..=5 (multiply by 20 for approximate percentage)
+    /// Battery levels run from 0 to `battery_steps`
+    pub battery_steps: u8,
     pub battery_left: u8,
     pub battery_right: u8,
     pub battery_case: u8,
@@ -232,12 +333,14 @@ pub struct EarbudState {
 impl Default for EarbudState {
     fn default() -> Self {
         Self {
+            model: Model::default(),
             connected: false,
-            device_name: "soundcore Liberty 4 NC".to_string(),
+            device_name: String::new(),
             bt_address: String::new(),
             firmware_left: "--".to_string(),
             firmware_right: "--".to_string(),
             serial_number: "--".to_string(),
+            battery_steps: Model::default().battery_steps(),
             battery_left: 0,
             battery_right: 0,
             battery_case: 0,
@@ -311,6 +414,30 @@ pub fn parse_inbound_packet(raw: &[u8]) -> Result<InboundPacket, ProtocolError> 
     }
     let body = raw[9..total_len - 1].to_vec();
     Ok(InboundPacket { command, body })
+}
+
+/// Takes the first complete packet out of a stream of received bytes. Skips anything that is not one,
+/// and leaves a packet that is still arriving in place.
+pub fn take_packet(received: &mut Vec<u8>) -> Option<InboundPacket> {
+    loop {
+        let start = received
+            .windows(HEADER_INBOUND.len())
+            .position(|w| w == HEADER_INBOUND)?;
+        received.drain(..start);
+        if received.len() < 9 {
+            return None;
+        }
+        let total_len = u16::from_le_bytes([received[7], received[8]]) as usize;
+        if total_len >= 10 && received.len() < total_len {
+            return None;
+        }
+        if let Ok(packet) = parse_inbound_packet(received) {
+            received.drain(..total_len);
+            return Some(packet);
+        }
+        // Not a valid packet after all: look for the next header.
+        received.drain(..1);
+    }
 }
 
 /// Parse the A3947 State Update packet body (response to CMD_REQUEST_STATE [0x01, 0x01])
@@ -462,7 +589,7 @@ pub fn cmd_set_equalizer(preset_id: u16, bands_db_tenths: &[i16; 8]) -> Vec<u8> 
     body.extend_from_slice(&drc10);                   // [72..82] active left DRC
     body.extend_from_slice(&drc10);                   // [82..92] active right DRC
     body.push(0);                                     // [92] trailing 0
-    build_outbound_packet(CMD_SET_EQ_A3947, &body)
+    build_outbound_packet(CMD_SET_EQ, &body)
 }
 
 /// Set touch control action: side (0=Left, 1=Right), button_id (2=Single, 0=Double, 5=Triple, 1=Long)
@@ -481,6 +608,46 @@ pub fn cmd_reset_buttons() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognises_supported_models_by_name() {
+        let model = Model::from_device_name;
+        assert_eq!(model("soundcore Liberty 4 NC"), Some(Model::Liberty4Nc));
+        assert_eq!(model("soundcore R60i NC"), Some(Model::R60iNc));
+        assert_eq!(model("Soundcore Life Q30"), Some(Model::LifeQ30));
+        assert_eq!(model("soundcore R50i NC"), None);
+        assert_eq!(model("Soundcore Space One"), None);
+        assert_eq!(model("soundcore Liberty 4"), None);
+    }
+
+    fn inbound(command: [u8; 2], body: &[u8]) -> Vec<u8> {
+        let mut packet = build_outbound_packet(command, body);
+        packet[..5].copy_from_slice(&HEADER_INBOUND);
+        packet.pop();
+        packet.push(calculate_checksum(&packet));
+        packet
+    }
+
+    #[test]
+    fn takes_packets_from_a_stream() {
+        let first = inbound([0x06, 0x81], &[]);
+        let second = inbound([0x01, 0x01], &[1, 2, 3]);
+        let mut damaged = inbound([0x01, 0x03], &[9, 9]);
+        damaged[9] = 8;
+
+        let mut received = vec![0xAA, 0x09];
+        received.extend_from_slice(&first);
+        received.extend_from_slice(&damaged);
+        received.extend_from_slice(&second[..6]);
+        assert_eq!(take_packet(&mut received).unwrap().command, [0x06, 0x81]);
+        assert_eq!(take_packet(&mut received), None);
+
+        received.extend_from_slice(&second[6..]);
+        let packet = take_packet(&mut received).unwrap();
+        assert_eq!((packet.command, packet.body), ([0x01, 0x01], vec![1, 2, 3]));
+        assert_eq!(take_packet(&mut received), None);
+        assert!(received.is_empty());
+    }
 
     #[test]
     fn test_known_good_a3947_state_packet() {

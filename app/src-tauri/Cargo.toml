@@ -1,6 +1,6 @@
 [package]
 name = "l4nc-control-center"
-version = "0.1.0"
+version = "0.2.0"
 description = "Soundcore Liberty 4 NC LDAC Driver & Control Center"
 authors = ["Shehab"]
 edition = "2021"
@@ -36,4 +36,20 @@ windows = { version = "0.62", features = [
     "Storage_Streams",
     "Foundation",
     "Foundation_Collections",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSColor", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSString"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer"] }
+objc2-io-bluetooth = { version = "0.3", features = [
+    "IOBluetoothDevice",
+    "IOBluetoothRFCOMMChannel",
+    "IOBluetoothSDPServiceRecord",
+    "IOBluetoothSDPUUID",
+    "IOBluetoothObject",
+    "Bluetooth",
+    "objc2-core-foundation",
 ] }

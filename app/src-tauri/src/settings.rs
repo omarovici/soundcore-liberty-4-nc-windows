@@ -2,12 +2,25 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+/// How battery levels are drawn in the main window and the tray panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BatteryStyle {
+    #[default]
+    Bars,
+    Percent,
+}
+
+// `default` keeps settings files from older versions readable when a field is added.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub open_with_windows: bool,
     pub start_minimized: bool,
     pub minimize_to_tray: bool,
     pub auto_connect: bool,
+    pub battery_style: BatteryStyle,
+    /// Bluetooth address. Decides which one to use when several are connected.
+    pub last_device: String,
 }
 
 impl Default for AppSettings {
@@ -17,14 +30,19 @@ impl Default for AppSettings {
             start_minimized: false,
             minimize_to_tray: true,
             auto_connect: true,
+            battery_style: BatteryStyle::Bars,
+            last_device: String::new(),
         }
     }
 }
 
 fn settings_file_path() -> PathBuf {
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
+    let base = if cfg!(target_os = "macos") {
+        std::env::var("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    } else {
+        std::env::var("APPDATA").map(PathBuf::from)
+    }
+    .unwrap_or_else(|_| PathBuf::from("."));
     base.join("Liberty4NCControl").join("settings.json")
 }
 
@@ -103,4 +121,23 @@ fn set_windows_autostart(enabled: bool, start_minimized: bool) -> Result<(), Str
 #[cfg(not(windows))]
 fn set_windows_autostart(_enabled: bool, _start_minimized: bool) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_settings_saved_before_battery_style_existed() {
+        let old = r#"{
+            "open_with_windows": false,
+            "start_minimized": true,
+            "minimize_to_tray": false,
+            "auto_connect": false
+        }"#;
+        let settings: AppSettings = serde_json::from_str(old).unwrap();
+        assert!(settings.start_minimized);
+        assert!(!settings.minimize_to_tray);
+        assert_eq!(settings.battery_style, BatteryStyle::Bars);
+    }
 }

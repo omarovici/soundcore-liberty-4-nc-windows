@@ -1,0 +1,106 @@
+# Builds the Windows installer and the Mac app.
+# Push a tag such as v0.2.0 to publish them on the Releases page.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      # The interface has to exist before the Rust side compiles.
+      - run: npm run build
+      - run: cargo test --locked
+        working-directory: app/src-tauri
+      - run: npx tauri build --bundles nsis
+      - name: Install it and check that the window opens
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $exe = Get-ChildItem $env:LOCALAPPDATA -Recurse -Depth 2 -Filter l4nc-control-center.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "The app was not installed" }
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 15
+          $app.Refresh()
+          if ($app.HasExited) { throw "The app closed with code $($app.ExitCode)" }
+          "Window title: $($app.MainWindowTitle)"
+          if ($app.MainWindowTitle -ne "Soundcore Control") { throw "The window did not open" }
+          Stop-Process $app
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $setup.FullName "out/Soundcore-Control-Windows-Setup.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: app/out/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    env:
+      # Signed without an Apple developer account. Without any signature, macOS calls the app damaged.
+      APPLE_SIGNING_IDENTITY: "-"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test --locked
+        working-directory: app/src-tauri
+      - run: npx tauri build --target universal-apple-darwin
+      - name: Check the signature and both processor types
+        run: |
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          codesign --verify --deep --strict "$bundle/macos/Soundcore Control.app"
+          lipo "$bundle/macos/Soundcore Control.app/Contents/MacOS/l4nc-control-center" -verify_arch x86_64 arm64
+          mkdir out
+          cp "$bundle"/dmg/*.dmg out/Soundcore-Control-Mac.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: app/out/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: downloads
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          kind=()
+          if [[ "$TAG" == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$TAG" downloads/* --verify-tag "${kind[@]}" \
+            --title "Soundcore Control ${TAG#v}" --notes-file .github/release-notes.md

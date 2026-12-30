@@ -1,6 +1,6 @@
 # Soundcore Liberty 4 NC — Windows LDAC Driver & Control Center
 
-> Open-source Windows **Control Center** (Tauri v2 + Rust + React) and **KMDF A2DP LDAC Kernel Driver** (`l4nc_a2dp.sys`) for **Anker Soundcore Liberty 4 NC (`A3947`)** — designed to be extensible for additional Soundcore models and custom UIs.
+> Open-source Windows **Control Center** (Tauri v2 + Rust + React) and **KMDF A2DP LDAC Kernel Driver** (`l4nc_a2dp.sys`) for **Anker Soundcore Liberty 4 NC (`A3947`)** — designed to be extensible for additional Soundcore models and custom UIs. The Control Center also supports the **R60i NC** and **Life Q30**, and runs on **macOS**.
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D6?logo=windows)
 ![Tauri v2](https://img.shields.io/badge/Tauri-v2-FFC131?logo=tauri)
@@ -13,14 +13,36 @@
 ## Features
 
 ### Desktop & System Tray Control Center (`app/`)
-- **Native Windows 11 WinRT RFCOMM** connection directly to the earbuds (no mobile app needed)
+
+<p>
+  <img src="docs/screenshots/noise.jpg" width="60%" alt="Main window in Adaptive mode: noise enters as waves on the left and leaves as calm lines on the right">
+  <img src="docs/screenshots/panel.jpg" width="28%" alt="Tray panel with battery levels, noise modes, game mode and equalizer">
+</p>
+
+| | Liberty 4 NC | R60i NC | Life Q30 |
+|---|---|---|---|
+| Noise cancellation | Levels 1–5, Adaptive, travel modes | Levels 1–5, Adaptive, Transport / Outdoor / Indoor, real-time adaptive | Transport / Outdoor / Indoor |
+| Transparency | Everything or voices | Everything or voices | On |
+| Wind reduction | Yes | Yes | – |
+| Equalizer | Yes | Yes | Yes |
+| 3D surround, touch controls | Yes | Yes | – |
+| Game mode, touch lock | Yes | – | – |
+| Battery | Left, right, case | Left, right, case | One |
+
+The app only shows what the connected model can do.
+
+- **Colour follows sound**: the window changes colour with the noise mode, and its waves show how much of the outside world you hear
+- **Tray panel**: click the tray icon for battery, noise modes, Game Mode and EQ without opening the full window
+- **Several devices**: with more than one supported device paired, the app follows the one you connect, or you choose one
+- **Battery your way**: show left, right and case as bars or as a percentage
+- **Direct connection** to the earbuds over RFCOMM: WinRT on Windows, IOBluetooth on macOS (no mobile app needed)
 - **Auto-Disconnect Detection & One-Click Reconnect**
 - **Live Telemetry**: Left / Right / Charging Case battery levels, firmware versions, and serial number
 - **Noise Control (ANC)**: Noise Cancellation (Adaptive / Manual 1–5 / Transportation), Transparency (Fully Transparent / Vocal Mode), Normal, and Wind Noise Reduction
 - **Sound Effects & EQ**: 3D Surround Sound, 12 Soundcore EQ Presets, and Custom 8-Band Equalizer (`100 Hz – 12.8 kHz`, `-6 dB` to `+6 dB`)
 - **Touch Controls**: Remap Left & Right earbud Single / Double / Triple / Long Press gestures + Reset to Default + Touch Lock
 - **Game Mode & LDAC Toggle**: Low-latency Game Mode + earbud firmware LDAC switching
-- **Windows Integration**: Open with Windows (`HKCU\...\Run`), Start Minimized, Minimize to System Tray on Close, and Auto-Connect on Launch
+- **Windows Integration**: Open with Windows (`HKCU\...\Run`), Start Minimized, Minimize to System Tray on Close, and automatic connection, also when you switch to another supported device
 
 ### Windows A2DP LDAC Kernel Driver (`driver/`)
 - **KMDF 1.33** kernel driver (`l4nc_a2dp.sys`) targeting `BTHENUM\{0000110b-0000-1000-8000-00805f9b34fb}`
@@ -38,8 +60,12 @@
 │   ├── src/                        # UI components & styling (easy to theme/extend!)
 │   └── src-tauri/src/
 │       ├── protocol.rs             # Soundcore A3947 binary framing, opcodes & parsers
-│       ├── bluetooth.rs            # Windows WinRT RfcommDeviceService + StreamSocket
+│       ├── d1202c.rs, a3028.rs     # State layout and commands of the R60i NC and Life Q30
+│       ├── bluetooth.rs            # Device choice, client, Windows WinRT RFCOMM
+│       ├── macos_rfcomm.rs         # macOS IOBluetooth RFCOMM
+│       ├── follow.rs               # Connects to the device in use, and moves when it changes
 │       ├── driver_ipc.rs           # Win32 DeviceIoControl bridge to l4nc_a2dp.sys
+│       ├── panel.rs                # Tray panel window: placement, show & hide
 │       └── settings.rs             # Persistent settings & Windows Startup registry
 ├── driver/                         # Windows Kernel-Mode A2DP LDAC Driver (C / WDK)
 │   ├── src/                        # driver.c, bth_l2cap.c, avdtp.c, codec_ldac.c
@@ -65,6 +91,14 @@ npm run tauri dev     # Live dev mode with hot reload
 npm run tauri build   # Produces standalone NSIS Setup .exe (~2 MB)
 ```
 
+#### On macOS
+
+The same commands work on macOS 11 or later, with Node.js, Rust and the Xcode Command Line Tools (`xcode-select --install`). `npm run tauri build` makes an `.app` and a `.dmg`. They are not signed or notarized.
+
+- macOS asks once to allow Bluetooth. You can change it later in System Settings, Privacy & Security, Bluetooth.
+- The LDAC driver is for Windows only, so codec settings are hidden. macOS chooses the codec.
+- The earbuds talk to one app at a time. If connecting fails, close the soundcore app on your phone.
+
 ### 2. Build & Test-Sign the Kernel Driver (Optional)
 ```powershell
 .\scripts\fetch_libldac.ps1
@@ -80,6 +114,10 @@ npm run tauri build   # Produces standalone NSIS Setup .exe (~2 MB)
 ## Contributing
 
 Contributions are very welcome! Whether you want to **add a new Soundcore / Bluetooth earbud model**, **improve the UI/themes**, or **enhance the Windows LDAC A2DP driver**, check out [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
+## Credits
+
+The R60i NC and Life Q30 protocols were documented by [OpenSCQ30](https://github.com/Oppzippy/OpenSCQ30). No code from it is included.
 
 ## License
 

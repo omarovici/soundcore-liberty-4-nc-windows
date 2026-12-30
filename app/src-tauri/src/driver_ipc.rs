@@ -66,6 +66,7 @@ impl From<u32> for LdacQuality {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[repr(C, packed)]
 #[derive(Default)]
 struct RawDriverStatus {
@@ -83,6 +84,7 @@ struct RawDriverStatus {
     last_avdtp_error: u32,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[repr(C, packed)]
 struct RawSetCodecRequest {
     struct_version: u32,
@@ -95,6 +97,8 @@ struct RawSetCodecRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriverStatus {
+    /// The LDAC driver only exists for Windows. Elsewhere the system chooses the codec.
+    pub supported: bool,
     pub driver_installed: bool,
     pub stream_state: String,
     pub active_codec: CodecType,
@@ -109,6 +113,7 @@ pub struct DriverStatus {
 impl Default for DriverStatus {
     fn default() -> Self {
         Self {
+            supported: cfg!(windows),
             driver_installed: false,
             stream_state: "Driver Not Loaded".to_string(),
             active_codec: CodecType::Aac,
@@ -191,6 +196,7 @@ pub fn get_driver_status() -> DriverStatus {
         };
 
         DriverStatus {
+            supported: true,
             driver_installed: true,
             stream_state: state_str.to_string(),
             active_codec: CodecType::from(raw.active_codec),
