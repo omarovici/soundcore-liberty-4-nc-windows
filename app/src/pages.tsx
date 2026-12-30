@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Bus, Car, House, Plane, TrainFront, Trees } from "lucide-react";
 import { atmosphereFor } from "./atmosphere";
 import { Choice, CodecDialog, DevicePicker, ModeOptions, ModePicker, ModeToggles, Toggle, inertWhen } from "./components";
@@ -16,7 +17,7 @@ import {
   presetName,
   presetsFor,
 } from "./data";
-import type { CodecType, LdacQuality, SceneMode, TransportationMode } from "./types";
+import type { CodecType, LdacQuality, SceneMode, TransportationMode, UpdateInfo } from "./types";
 import type { Earbuds } from "./useEarbuds";
 import { Waves } from "./Waves";
 
@@ -274,6 +275,31 @@ export function TouchPage({ e }: { e: Earbuds }) {
 
 export function SettingsPage({ e }: { e: Earbuds }) {
   const { settings: s, saveSettings, earbuds, driver } = e;
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const info = await invoke<UpdateInfo>("check_for_updates");
+      setUpdateInfo(info);
+    } catch (err) {
+      setUpdateError(String(err));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleOpenUpdate = async (url: string) => {
+    try {
+      await invoke("open_release_url", { url });
+    } catch (err) {
+      setUpdateError(String(err));
+    }
+  };
+
   const { headphones, ldac } = MODELS[earbuds.model];
   const known = (value: string) => value && value !== "--" ? value : "Unknown";
   const details: [string, string][] = [
@@ -341,6 +367,39 @@ export function SettingsPage({ e }: { e: Earbuds }) {
         <Toggle wide on={s.auto_connect} onChange={(on) => void saveSettings({ auto_connect: on })}>
           Connect automatically
         </Toggle>
+      </div>
+      <div className="option">
+        <div>
+          <h3>App updates</h3>
+          <p>
+            {updateError
+              ? updateError
+              : updateInfo
+                ? updateInfo.update_available
+                  ? `Version v${updateInfo.latest_version} is available (current: v${updateInfo.current_version})`
+                  : `You are up to date (v${updateInfo.current_version})`
+                : "Current version v0.2.0"}
+          </p>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {updateInfo?.update_available && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void handleOpenUpdate(updateInfo.download_url ?? updateInfo.release_url)}
+            >
+              Download v{updateInfo.latest_version}
+            </button>
+          )}
+          <button
+            type="button"
+            className="quiet"
+            disabled={checkingUpdate}
+            onClick={() => void handleCheckUpdates()}
+          >
+            {checkingUpdate ? "Checking..." : "Check for updates"}
+          </button>
+        </div>
       </div>
       <header>
         <h3>About your {headphones ? "headphones" : "earbuds"}</h3>

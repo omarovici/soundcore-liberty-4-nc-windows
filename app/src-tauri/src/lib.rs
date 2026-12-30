@@ -8,6 +8,7 @@ mod macos_rfcomm;
 pub mod panel;
 pub mod protocol;
 pub mod settings;
+pub mod updater;
 
 use bluetooth::{EarbudClient, PairedDevice, RfcommConnection};
 use driver_ipc::{CodecType, DriverStatus, LdacQuality};
@@ -288,6 +289,18 @@ fn save_app_settings(
 }
 
 #[tauri::command]
+async fn check_for_updates() -> Result<updater::UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_for_updates)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_release_url(url: String) -> Result<(), String> {
+    updater::open_release_url(&url)
+}
+
+#[tauri::command]
 fn open_main_window(app: AppHandle) {
     panel::hide(&app);
     show_main_window(&app);
@@ -486,6 +499,8 @@ pub fn run() {
             open_main_window,
             hide_panel,
             resize_panel,
+            check_for_updates,
+            open_release_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Liberty 4 NC Control Center")
