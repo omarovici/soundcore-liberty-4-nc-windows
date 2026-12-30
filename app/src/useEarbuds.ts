@@ -238,8 +238,14 @@ export function useEarbuds(isPanel: boolean) {
         );
         accept(state);
         setDriver(status);
-        // set_ldac_mode always leaves LDAC for AAC, so SBC needs one more step.
-        if (codec !== "Sbc") return;
+        // set_ldac_mode always leaves LDAC for AAC; only call driver if installed.
+        if (codec !== "Sbc" || !status.driver_installed) return;
+      }
+      if (!driver.driver_installed) {
+        if (codec === "Sbc") {
+          setNotice("Install the Windows LDAC A2DP driver (l4nc_a2dp.sys) to force SBC.");
+        }
+        return;
       }
       setDriver(
         await invoke<DriverStatus>("set_driver_codec", {

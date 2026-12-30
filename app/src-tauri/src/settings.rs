@@ -58,8 +58,10 @@ pub fn load_settings() -> AppSettings {
     settings
 }
 
-pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    set_windows_autostart(settings.open_with_windows, settings.start_minimized)?;
+pub fn save_settings(settings: &AppSettings, update_autostart: bool) -> Result<(), String> {
+    if update_autostart {
+        set_windows_autostart(settings.open_with_windows, settings.start_minimized)?;
+    }
 
     let path = settings_file_path();
     if let Some(parent) = path.parent() {
@@ -72,7 +74,9 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
 
 #[cfg(windows)]
 fn is_windows_autostart_enabled() -> bool {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     Command::new("reg")
         .args([
             "query",
@@ -80,6 +84,7 @@ fn is_windows_autostart_enabled() -> bool {
             "/v",
             "Liberty4NCControl",
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -92,7 +97,9 @@ fn is_windows_autostart_enabled() -> bool {
 
 #[cfg(windows)]
 fn set_windows_autostart(enabled: bool, start_minimized: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     const VALUE_NAME: &str = "Liberty4NCControl";
 
@@ -105,6 +112,7 @@ fn set_windows_autostart(enabled: bool, start_minimized: bool) -> Result<(), Str
         };
         let out = Command::new("reg")
             .args(["add", RUN_KEY, "/v", VALUE_NAME, "/t", "REG_SZ", "/d", &cmd_val, "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| e.to_string())?;
         if !out.status.success() {
@@ -113,6 +121,7 @@ fn set_windows_autostart(enabled: bool, start_minimized: bool) -> Result<(), Str
     } else {
         let _ = Command::new("reg")
             .args(["delete", RUN_KEY, "/v", VALUE_NAME, "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output();
     }
     Ok(())

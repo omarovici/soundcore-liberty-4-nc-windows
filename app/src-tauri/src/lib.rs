@@ -57,7 +57,7 @@ fn remember_device(state: &AppState, connected: &EarbudState) {
     if settings.last_device != connected.bt_address {
         settings.last_device = connected.bt_address.clone();
         // Only a convenience for next time, so a failure here is no reason to report an error.
-        let _ = settings::save_settings(&settings);
+        let _ = settings::save_settings(&settings, false);
     }
 }
 
@@ -276,15 +276,23 @@ fn get_app_settings(state: State<'_, AppState>) -> AppSettings {
 }
 
 #[tauri::command]
-fn save_app_settings(
+async fn save_app_settings(
     state: State<'_, AppState>,
     mut new_settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    let mut settings = state.app_settings.lock();
-    // The windows do not know about this one.
-    new_settings.last_device = settings.last_device.clone();
-    settings::save_settings(&new_settings)?;
-    *settings = new_settings.clone();
+    let update_autostart = {
+        let prev = state.app_settings.lock();
+        new_settings.last_device = prev.last_device.clone();
+        prev.open_with_windows != new_settings.open_with_windows
+            || (new_settings.open_with_windows && prev.start_minimized != new_settings.start_minimized)
+    };
+
+    let to_save = new_settings.clone();
+    tauri::async_runtime::spawn_blocking(move || settings::save_settings(&to_save, update_autostart))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    *state.app_settings.lock() = new_settings.clone();
     Ok(new_settings)
 }
 
